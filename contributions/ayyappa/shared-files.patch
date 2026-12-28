@@ -1,0 +1,363 @@
+diff --git a/phase-1-sqlite/src/app.js b/phase-1-sqlite/src/app.js
+index 2c9ad52..724fb83 100644
+--- a/phase-1-sqlite/src/app.js
++++ b/phase-1-sqlite/src/app.js
+@@ -3,6 +3,10 @@ const cors = require('cors');
+ const { env } = require('./config/env');
+ const healthRoutes = require('./routes/health.routes');
+ const authRoutes = require('./routes/auth.routes');
++const skillRoutes = require('./routes/skill.routes');
++const userSkillsRoutes = require('./routes/userSkills.routes');
++const gigRoutes = require('./routes/gig.routes');
++const bidRoutes = require('./routes/bid.routes');
+ const { notFoundHandler, errorHandler } = require('./middleware/error.middleware');
+ 
+ const app = express();
+@@ -36,6 +40,10 @@ app.get('/', (req, res) => {
+ // API routes
+ app.use('/api/v1/health', healthRoutes);
+ app.use('/api/v1/auth', authRoutes);
++app.use('/api/v1/skills', skillRoutes);
++app.use('/api/v1/users/me/skills', userSkillsRoutes);
++app.use('/api/v1/gigs', gigRoutes);
++app.use('/api/v1/bids', bidRoutes);
+ 
+ // 404 and centralized error handlers (must stay last)
+ app.use(notFoundHandler);
+diff --git a/phase-1-sqlite/src/config/database.js b/phase-1-sqlite/src/config/database.js
+index 8eef76b..7319487 100644
+--- a/phase-1-sqlite/src/config/database.js
++++ b/phase-1-sqlite/src/config/database.js
+@@ -7,6 +7,7 @@ const { env } = require('./env');
+ const schemaPath = path.resolve(__dirname, '../db/schema.sql');
+ 
+ let dbInstance = null;
++let txQueue = Promise.resolve();
+ 
+ async function connectDb(customDbPath = env.dbPath) {
+   if (dbInstance) {
+@@ -45,27 +46,36 @@ function getDb() {
+ }
+ 
+ async function runInTransaction(callback) {
+-  const db = getDb();
+-  // BEGIN IMMEDIATE reserves the write lock up front to prevent race conditions.
+-  await db.exec('BEGIN IMMEDIATE');
+-  try {
+-    const result = await callback(db);
+-    await db.exec('COMMIT');
+-    return result;
+-  } catch (err) {
++  const execute = async () => {
++    const db = getDb();
++    // BEGIN IMMEDIATE reserves the write lock up front to prevent race conditions.
++    await db.exec('BEGIN IMMEDIATE');
+     try {
+-      await db.exec('ROLLBACK');
+-    } catch (_) {
+-      // Ignore rollback errors if SQLite already rolled back the transaction.
++      const result = await callback(db);
++      await db.exec('COMMIT');
++      return result;
++    } catch (err) {
++      try {
++        await db.exec('ROLLBACK');
++      } catch (_) {
++        // Ignore rollback errors if SQLite already rolled back the transaction.
++      }
++      throw err;
+     }
+-    throw err;
+-  }
++  };
++
++  // Serialize transactions on the shared connection so concurrent requests never
++  // collide with "cannot start a transaction within a transaction".
++  const pending = txQueue.then(execute, execute);
++  txQueue = pending.catch(() => {});
++  return pending;
+ }
+ 
+ async function closeDb() {
+   if (dbInstance) {
+     await dbInstance.close();
+     dbInstance = null;
++    txQueue = Promise.resolve();
+   }
+ }
+ 
+diff --git a/phase-1-sqlite/src/utils/validation.util.js b/phase-1-sqlite/src/utils/validation.util.js
+index 0e417d3..0a48a6b 100644
+--- a/phase-1-sqlite/src/utils/validation.util.js
++++ b/phase-1-sqlite/src/utils/validation.util.js
+@@ -103,9 +103,256 @@ function validateLoginInput(body = {}) {
+   return { email, password: body.password };
+ }
+ 
++const GIG_STATUSES = ['open', 'in_progress', 'completed', 'cancelled'];
++const GIG_SORT_MAP = {
++  newest: 'g.created_at DESC, g.id DESC',
++  oldest: 'g.created_at ASC, g.id ASC',
++  budget_asc: 'g.budget ASC, g.id DESC',
++  budget_desc: 'g.budget DESC, g.id DESC',
++  deadline_asc: 'CASE WHEN g.deadline IS NULL THEN 1 ELSE 0 END, g.deadline ASC, g.id DESC',
++};
++const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
++
++function validateDateString(value, fieldName) {
++  if (value === null || value === undefined || value === '') {
++    return null;
++  }
++  if (typeof value !== 'string' || !DATE_REGEX.test(value.trim())) {
++    throw new ApiError(400, `${fieldName} must be in YYYY-MM-DD format`);
++  }
++  const normalized = value.trim();
++  const [year, month, day] = normalized.split('-').map(Number);
++  const parsed = new Date(Date.UTC(year, month - 1, day));
++  if (
++    parsed.getUTCFullYear() !== year ||
++    parsed.getUTCMonth() + 1 !== month ||
++    parsed.getUTCDate() !== day
++  ) {
++    throw new ApiError(400, `${fieldName} is not a valid calendar date`);
++  }
++  return normalized;
++}
++
++function validateSkillName(name) {
++  return requireNonEmptyString(name, 'Skill name', { min: 1, max: 60 });
++}
++
++function validateSkillIds(rawIds, fieldName = 'skill_ids') {
++  if (rawIds === undefined || rawIds === null) {
++    return undefined;
++  }
++  if (!Array.isArray(rawIds)) {
++    throw new ApiError(400, `${fieldName} must be an array of positive integers`);
++  }
++  if (rawIds.length > 25) {
++    throw new ApiError(400, `${fieldName} cannot contain more than 25 skills`);
++  }
++  const unique = new Set();
++  for (const rawId of rawIds) {
++    const id = validatePositiveInteger(rawId, `${fieldName} item`);
++    unique.add(id);
++  }
++  return Array.from(unique);
++}
++
++function validateCreateGigInput(body = {}) {
++  const title = requireNonEmptyString(body.title, 'Title', { min: 3, max: 150 });
++  const description = requireNonEmptyString(body.description, 'Description', {
++    min: 10,
++    max: 5000,
++  });
++  const budget = validatePositiveNumber(body.budget, 'Budget');
++  const deadline = validateDateString(body.deadline, 'Deadline');
++  const rawSkills = body.skill_ids !== undefined ? body.skill_ids : body.skillIds;
++  const skillIds = rawSkills !== undefined ? validateSkillIds(rawSkills) : [];
++
++  return { title, description, budget, deadline, skillIds };
++}
++
++function validateUpdateGigInput(body = {}) {
++  const updates = {};
++
++  if (body.status !== undefined) {
++    throw new ApiError(
++      400,
++      'Gig status cannot be updated directly here. Use the cancel endpoint or bid/contract workflow'
++    );
++  }
++
++  if (body.title !== undefined) {
++    updates.title = requireNonEmptyString(body.title, 'Title', { min: 3, max: 150 });
++  }
++  if (body.description !== undefined) {
++    updates.description = requireNonEmptyString(body.description, 'Description', {
++      min: 10,
++      max: 5000,
++    });
++  }
++  if (body.budget !== undefined) {
++    updates.budget = validatePositiveNumber(body.budget, 'Budget');
++  }
++  if (body.deadline !== undefined) {
++    updates.deadline = validateDateString(body.deadline, 'Deadline');
++  }
++
++  const rawSkills = body.skill_ids !== undefined ? body.skill_ids : body.skillIds;
++  if (rawSkills !== undefined) {
++    updates.skillIds = validateSkillIds(rawSkills);
++  }
++
++  if (Object.keys(updates).length === 0) {
++    throw new ApiError(400, 'Provide at least one field to update');
++  }
++
++  return updates;
++}
++
++function validateGigListQuery(query = {}) {
++  const page =
++    query.page !== undefined ? validatePositiveInteger(query.page, 'page') : 1;
++  const limit =
++    query.limit !== undefined ? validatePositiveInteger(query.limit, 'limit') : 10;
++
++  if (limit > 50) {
++    throw new ApiError(400, 'limit cannot exceed 50');
++  }
++
++  const search =
++    typeof query.search === 'string' && query.search.trim() !== ''
++      ? query.search.trim()
++      : null;
++
++  let status = null;
++  if (query.status !== undefined && query.status !== '') {
++    const normalizedStatus = String(query.status).trim().toLowerCase();
++    if (!GIG_STATUSES.includes(normalizedStatus)) {
++      throw new ApiError(
++        400,
++        `status must be one of: ${GIG_STATUSES.join(', ')}`
++      );
++    }
++    status = normalizedStatus;
++  }
++
++  const minBudget =
++    query.minBudget !== undefined && query.minBudget !== ''
++      ? validatePositiveNumber(query.minBudget, 'minBudget')
++      : null;
++  const maxBudget =
++    query.maxBudget !== undefined && query.maxBudget !== ''
++      ? validatePositiveNumber(query.maxBudget, 'maxBudget')
++      : null;
++
++  if (minBudget !== null && maxBudget !== null && minBudget > maxBudget) {
++    throw new ApiError(400, 'minBudget cannot be greater than maxBudget');
++  }
++
++  const skillId =
++    query.skillId !== undefined && query.skillId !== ''
++      ? validatePositiveInteger(query.skillId, 'skillId')
++      : null;
++
++  const skill =
++    typeof query.skill === 'string' && query.skill.trim() !== ''
++      ? query.skill.trim()
++      : null;
++
++  const clientId =
++    query.clientId !== undefined && query.clientId !== ''
++      ? validatePositiveInteger(query.clientId, 'clientId')
++      : null;
++
++  const sortKey =
++    typeof query.sort === 'string' && query.sort.trim() !== ''
++      ? query.sort.trim().toLowerCase()
++      : 'newest';
++
++  if (!Object.prototype.hasOwnProperty.call(GIG_SORT_MAP, sortKey)) {
++    throw new ApiError(
++      400,
++      `sort must be one of: ${Object.keys(GIG_SORT_MAP).join(', ')}`
++    );
++  }
++
++  return {
++    page,
++    limit,
++    offset: (page - 1) * limit,
++    search,
++    status,
++    minBudget,
++    maxBudget,
++    skillId,
++    skill,
++    clientId,
++    sortKey,
++    orderBy: GIG_SORT_MAP[sortKey],
++  };
++}
++
++const BID_STATUSES = ['pending', 'accepted', 'rejected', 'withdrawn'];
++
++function validateCreateBidInput(body = {}) {
++  const amount = validatePositiveNumber(body.amount, 'Amount');
++  const deliveryDays = validatePositiveInteger(
++    body.delivery_days !== undefined ? body.delivery_days : body.deliveryDays,
++    'Delivery days'
++  );
++  const proposal = requireNonEmptyString(body.proposal, 'Proposal', {
++    min: 10,
++    max: 3000,
++  });
++
++  return { amount, deliveryDays, proposal };
++}
++
++function validateUpdateBidInput(body = {}) {
++  if (body.status !== undefined) {
++    throw new ApiError(
++      400,
++      'Bid status cannot be updated directly here. Use withdraw, accept, or reject endpoints'
++    );
++  }
++
++  const updates = {};
++  if (body.amount !== undefined) {
++    updates.amount = validatePositiveNumber(body.amount, 'Amount');
++  }
++  const rawDays =
++    body.delivery_days !== undefined ? body.delivery_days : body.deliveryDays;
++  if (rawDays !== undefined) {
++    updates.delivery_days = validatePositiveInteger(rawDays, 'Delivery days');
++  }
++  if (body.proposal !== undefined) {
++    updates.proposal = requireNonEmptyString(body.proposal, 'Proposal', {
++      min: 10,
++      max: 3000,
++    });
++  }
++
++  if (Object.keys(updates).length === 0) {
++    throw new ApiError(400, 'Provide at least one field to update');
++  }
++
++  return updates;
++}
++
++function validateBidStatusFilter(rawStatus) {
++  if (rawStatus === undefined || rawStatus === '') {
++    return null;
++  }
++  const normalized = String(rawStatus).trim().toLowerCase();
++  if (!BID_STATUSES.includes(normalized)) {
++    throw new ApiError(400, `status must be one of: ${BID_STATUSES.join(', ')}`);
++  }
++  return normalized;
++}
++
+ module.exports = {
+   PUBLIC_ROLES,
+   ALL_ROLES,
++  GIG_STATUSES,
++  BID_STATUSES,
+   requireNonEmptyString,
+   validateEmail,
+   validatePassword,
+@@ -113,4 +360,13 @@ module.exports = {
+   validatePositiveInteger,
+   validateRegisterInput,
+   validateLoginInput,
++  validateDateString,
++  validateSkillName,
++  validateSkillIds,
++  validateCreateGigInput,
++  validateUpdateGigInput,
++  validateGigListQuery,
++  validateCreateBidInput,
++  validateUpdateBidInput,
++  validateBidStatusFilter,
+ };

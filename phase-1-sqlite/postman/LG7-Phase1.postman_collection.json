@@ -9,7 +9,11 @@
     { "key": "token", "value": "" },
     { "key": "gigId", "value": "1" },
     { "key": "skillId", "value": "1" },
-    { "key": "bidId", "value": "1" }
+    { "key": "bidId", "value": "1" },
+    { "key": "contractId", "value": "2" },
+    { "key": "milestoneId", "value": "4" },
+    { "key": "userId", "value": "4" },
+    { "key": "reviewId", "value": "1" }
   ],
   "item": [
     {
@@ -414,6 +418,402 @@
             "method": "PATCH",
             "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
             "url": "{{baseUrl}}/bids/{{bidId}}/reject"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Contracts",
+      "item": [
+        {
+          "name": "List My Contracts (or All for Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/contracts"
+          }
+        },
+        {
+          "name": "Get Contract Details & Milestones",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/contracts/{{contractId}}"
+          }
+        },
+        {
+          "name": "Create Contract from Pending Bid (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bid_id\": 4\n}"
+            },
+            "url": "{{baseUrl}}/contracts"
+          }
+        },
+        {
+          "name": "Update Contract Agreed Amount (Owner Client / Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"agreed_amount\": 1200\n}"
+            },
+            "url": "{{baseUrl}}/contracts/{{contractId}}"
+          }
+        },
+        {
+          "name": "Update Contract Status (Owner Client / Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"completed\"\n}"
+            },
+            "url": "{{baseUrl}}/contracts/{{contractId}}/status"
+          }
+        },
+        {
+          "name": "Delete Active Contract Without Approved Milestones (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/contracts/{{contractId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Milestones",
+      "item": [
+        {
+          "name": "List Milestones for Contract",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/contracts/{{contractId}}/milestones"
+          }
+        },
+        {
+          "name": "Create Milestone (Owner Client / Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.milestone) {",
+                  "  pm.collectionVariables.set('milestoneId', String(json.data.milestone.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"API Integration\",\n  \"description\": \"Build and test endpoints\",\n  \"amount\": 400,\n  \"due_date\": \"2027-03-01\"\n}"
+            },
+            "url": "{{baseUrl}}/contracts/{{contractId}}/milestones"
+          }
+        },
+        {
+          "name": "Get Milestone by ID",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}"
+          }
+        },
+        {
+          "name": "Update Milestone (Owner Client / Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"API Integration & Docs\",\n  \"amount\": 450\n}"
+            },
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}"
+          }
+        },
+        {
+          "name": "Submit Deliverable (Assigned Freelancer)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deliverable_path\": \"https://example.com/deliverable-pr-1\"\n}"
+            },
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}/submit"
+          }
+        },
+        {
+          "name": "Approve Milestone (Owner Client / Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}/approve"
+          }
+        },
+        {
+          "name": "Reject Milestone (Owner Client / Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}/reject"
+          }
+        },
+        {
+          "name": "Delete Pending/Rejected Milestone (Owner Client / Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Reviews & Ratings",
+      "item": [
+        {
+          "name": "Submit Review for Completed Contract (Participant)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.data && json.data.review) {",
+                  "  pm.collectionVariables.set('reviewId', String(json.data.review.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Great work and clear communication throughout the project.\"\n}"
+            },
+            "url": "{{baseUrl}}/contracts/{{contractId}}/reviews"
+          }
+        },
+        {
+          "name": "List Reviews for Contract (Party / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/contracts/{{contractId}}/reviews"
+          }
+        },
+        {
+          "name": "List Reviews for User + Rating Summary (Public)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/users/{{userId}}/reviews?page=1&limit=10&sort=newest"
+          }
+        },
+        {
+          "name": "List All Reviews (Filter, Sort, Paginate)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reviews?minRating=4&sort=highest&page=1&limit=10"
+          }
+        },
+        {
+          "name": "Get Review by ID (Public)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/reviews/{{reviewId}}"
+          }
+        },
+        {
+          "name": "Update Review (Reviewer Owner / Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 4,\n  \"comment\": \"Updated feedback after final delivery.\"\n}"
+            },
+            "url": "{{baseUrl}}/reviews/{{reviewId}}"
+          }
+        },
+        {
+          "name": "Delete Review (Reviewer Owner / Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reviews/{{reviewId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. File Management",
+      "item": [
+        {
+          "name": "Upload Milestone Deliverable (Assigned Freelancer)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [] }
+              ]
+            },
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}/deliverable"
+          }
+        },
+        {
+          "name": "Download Milestone Deliverable (Party / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}/deliverable"
+          }
+        },
+        {
+          "name": "Delete Milestone Deliverable (Assigned Freelancer / Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/milestones/{{milestoneId}}/deliverable"
+          }
+        },
+        {
+          "name": "List Contract Deliverable Files (Party / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/contracts/{{contractId}}/files"
+          }
+        },
+        {
+          "name": "Upload Gig Attachment (Owner Client / Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [] }
+              ]
+            },
+            "url": "{{baseUrl}}/gigs/{{gigId}}/attachment"
+          }
+        },
+        {
+          "name": "Download Gig Attachment (Authenticated)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/gigs/{{gigId}}/attachment"
+          }
+        },
+        {
+          "name": "Delete Gig Attachment (Owner Client / Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/gigs/{{gigId}}/attachment"
+          }
+        }
+      ]
+    },
+    {
+      "name": "11. Monthly Reports & CSV Exports",
+      "item": [
+        {
+          "name": "Monthly Earnings Report JSON (Freelancer / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/earnings/monthly?year=2026&month=11"
+          }
+        },
+        {
+          "name": "Monthly Earnings Report CSV Stream (Freelancer / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/earnings/monthly?year=2026&month=11&format=csv"
+          }
+        },
+        {
+          "name": "Yearly Earnings Summary (Freelancer / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/earnings/summary?year=2026"
+          }
+        },
+        {
+          "name": "Monthly Projects Report JSON (Client / Freelancer / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/projects/monthly?year=2026&month=11"
+          }
+        },
+        {
+          "name": "Monthly Projects Report CSV Stream",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/projects/monthly?year=2026&month=11&format=csv"
+          }
+        },
+        {
+          "name": "Admin Monthly Overview JSON (Admin Only)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/admin/overview?year=2026&month=12"
+          }
+        },
+        {
+          "name": "Admin Top Freelancers CSV Stream (Admin Only)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/admin/overview?year=2026&month=12&format=csv"
           }
         }
       ]

@@ -1,0 +1,255 @@
+diff --git a/phase-1-sqlite/package.json b/phase-1-sqlite/package.json
+index 63755a1..8085c98 100644
+--- a/phase-1-sqlite/package.json
++++ b/phase-1-sqlite/package.json
+@@ -17,8 +17,10 @@
+   ],
+   "license": "ISC",
+   "dependencies": {
++    "bcryptjs": "^3.0.3",
+     "cors": "^2.8.6",
+     "dotenv": "^18.0.10",
+-    "express": "^5.3.0"
++    "express": "^5.3.0",
++    "jsonwebtoken": "^9.0.3"
+   },
+   "devDependencies": {
+diff --git a/phase-1-sqlite/src/app.js b/phase-1-sqlite/src/app.js
+index 7d65e3c..2c9ad52 100644
+--- a/phase-1-sqlite/src/app.js
++++ b/phase-1-sqlite/src/app.js
+@@ -2,6 +2,7 @@ const express = require('express');
+ const cors = require('cors');
+ const { env } = require('./config/env');
+ const healthRoutes = require('./routes/health.routes');
++const authRoutes = require('./routes/auth.routes');
+ const { notFoundHandler, errorHandler } = require('./middleware/error.middleware');
+ 
+ const app = express();
+@@ -34,6 +35,7 @@ app.get('/', (req, res) => {
+ 
+ // API routes
+ app.use('/api/v1/health', healthRoutes);
++app.use('/api/v1/auth', authRoutes);
+ 
+ // 404 and centralized error handlers (must stay last)
+ app.use(notFoundHandler);
+diff --git a/phase-1-sqlite/src/middleware/auth.middleware.js b/phase-1-sqlite/src/middleware/auth.middleware.js
+new file mode 100644
+index 0000000..23185ba
+--- /dev/null
++++ b/phase-1-sqlite/src/middleware/auth.middleware.js
+@@ -0,0 +1,48 @@
++const ApiError = require('../utils/apiError.util');
++const asyncHandler = require('../utils/asyncHandler.util');
++const { verifyToken } = require('../utils/jwt.util');
++const { getDb } = require('../config/database');
++
++const authenticate = asyncHandler(async (req, res, next) => {
++  const authHeader = req.headers.authorization || '';
++  const [scheme, token] = authHeader.split(' ');
++
++  if (scheme !== 'Bearer' || !token) {
++    throw new ApiError(401, 'Authentication required. Provide Authorization: Bearer <token>');
++  }
++
++  let decoded;
++  try {
++    decoded = verifyToken(token);
++  } catch (err) {
++    if (err.name === 'TokenExpiredError') {
++      throw new ApiError(401, 'Token has expired. Please log in again');
++    }
++    throw new ApiError(401, 'Invalid authentication token');
++  }
++
++  if (!decoded || !decoded.id) {
++    throw new ApiError(401, 'Invalid authentication token payload');
++  }
++
++  const db = getDb();
++  const user = await db.get(
++    `SELECT id, name, email, role, bio, hourly_rate, avatar_path, is_active, created_at, updated_at
++     FROM users
++     WHERE id = ?`,
++    [decoded.id]
++  );
++
++  if (!user) {
++    throw new ApiError(401, 'Account associated with this token no longer exists');
++  }
++
++  if (user.is_active !== 1) {
++    throw new ApiError(401, 'This account has been deactivated');
++  }
++
++  req.user = user;
++  next();
++});
++
++module.exports = { authenticate };
+diff --git a/phase-1-sqlite/src/middleware/error.middleware.js b/phase-1-sqlite/src/middleware/error.middleware.js
+index 426ac66..411ab12 100644
+--- a/phase-1-sqlite/src/middleware/error.middleware.js
++++ b/phase-1-sqlite/src/middleware/error.middleware.js
+@@ -24,6 +24,17 @@ function errorHandler(err, req, res, next) {
+     details = null;
+   }
+ 
++  // JWT errors if bubbled to the global handler
++  if (err.name === 'JsonWebTokenError') {
++    statusCode = 401;
++    message = 'Invalid authentication token';
++    details = null;
++  } else if (err.name === 'TokenExpiredError') {
++    statusCode = 401;
++    message = 'Token has expired. Please log in again';
++    details = null;
++  }
++
+   // Hide internal details for unexpected server errors
+   if (statusCode >= 500 && env.isProduction) {
+     message = 'Internal server error';
+diff --git a/phase-1-sqlite/src/server.js b/phase-1-sqlite/src/server.js
+index 72e7424..f56e5f0 100644
+--- a/phase-1-sqlite/src/server.js
++++ b/phase-1-sqlite/src/server.js
+@@ -1,7 +1,7 @@
+ const fs = require('fs/promises');
+ const path = require('path');
+ const app = require('./app');
+-const { env } = require('./config/env');
++const { env, requireEnv } = require('./config/env');
+ 
+ async function ensureDirectories() {
+   const dirs = [path.dirname(env.dbPath), env.uploadDir, env.reportDir];
+@@ -9,6 +9,7 @@ async function ensureDirectories() {
+ }
+ 
+ async function startServer() {
++  requireEnv('JWT_SECRET', process.env.JWT_SECRET || env.jwtSecret);
+   await ensureDirectories();
+ 
+   const server = app.listen(env.port, () => {
+diff --git a/phase-1-sqlite/src/utils/validation.util.js b/phase-1-sqlite/src/utils/validation.util.js
+new file mode 100644
+index 0000000..0e417d3
+--- /dev/null
++++ b/phase-1-sqlite/src/utils/validation.util.js
+@@ -0,0 +1,116 @@
++const ApiError = require('./apiError.util');
++
++const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
++const PUBLIC_ROLES = ['client', 'freelancer'];
++const ALL_ROLES = ['admin', 'client', 'freelancer'];
++
++function requireNonEmptyString(value, fieldName, { min = 1, max = 5000 } = {}) {
++  if (typeof value !== 'string') {
++    throw new ApiError(400, `${fieldName} must be a string`);
++  }
++  const trimmed = value.trim();
++  if (trimmed.length < min) {
++    throw new ApiError(400, `${fieldName} must be at least ${min} characters long`);
++  }
++  if (trimmed.length > max) {
++    throw new ApiError(400, `${fieldName} must be at most ${max} characters long`);
++  }
++  return trimmed;
++}
++
++function validateEmail(email) {
++  const normalized = requireNonEmptyString(email, 'Email', { min: 5, max: 254 }).toLowerCase();
++  if (!EMAIL_REGEX.test(normalized)) {
++    throw new ApiError(400, 'Please provide a valid email address');
++  }
++  return normalized;
++}
++
++function validatePassword(password) {
++  if (typeof password !== 'string') {
++    throw new ApiError(400, 'Password must be a string');
++  }
++  if (password.length < 8 || password.length > 72) {
++    throw new ApiError(400, 'Password must be between 8 and 72 characters long');
++  }
++  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
++    throw new ApiError(400, 'Password must contain at least one letter and one number');
++  }
++  return password;
++}
++
++function validatePositiveNumber(value, fieldName) {
++  const num = Number(value);
++  if (!Number.isFinite(num) || num <= 0) {
++    throw new ApiError(400, `${fieldName} must be a positive number`);
++  }
++  return num;
++}
++
++function validatePositiveInteger(value, fieldName) {
++  const num = Number(value);
++  if (!Number.isInteger(num) || num <= 0) {
++    throw new ApiError(400, `${fieldName} must be a positive integer`);
++  }
++  return num;
++}
++
++function validateRegisterInput(body = {}) {
++  const name = requireNonEmptyString(body.name, 'Name', { min: 2, max: 100 });
++  const email = validateEmail(body.email);
++  const password = validatePassword(body.password);
++
++  if (typeof body.role !== 'string') {
++    throw new ApiError(400, 'Role is required (client or freelancer)');
++  }
++  const role = body.role.trim().toLowerCase();
++
++  if (role === 'admin') {
++    throw new ApiError(403, 'Admin accounts cannot be created through public registration');
++  }
++  if (!PUBLIC_ROLES.includes(role)) {
++    throw new ApiError(400, 'Role must be either "client" or "freelancer"');
++  }
++
++  let bio = '';
++  if (body.bio !== undefined && body.bio !== null) {
++    if (typeof body.bio !== 'string') {
++      throw new ApiError(400, 'Bio must be a string');
++    }
++    bio = body.bio.trim();
++    if (bio.length > 1000) {
++      throw new ApiError(400, 'Bio must be at most 1000 characters long');
++    }
++  }
++
++  let hourlyRate = 0;
++  if (body.hourly_rate !== undefined && body.hourly_rate !== null && body.hourly_rate !== '') {
++    const parsedRate = Number(body.hourly_rate);
++    if (!Number.isFinite(parsedRate) || parsedRate < 0) {
++      throw new ApiError(400, 'Hourly rate must be a non-negative number');
++    }
++    hourlyRate = parsedRate;
++  }
++
++  return { name, email, password, role, bio, hourlyRate };
++}
++
++function validateLoginInput(body = {}) {
++  const email = validateEmail(body.email);
++  if (typeof body.password !== 'string' || body.password.length === 0) {
++    throw new ApiError(400, 'Password is required');
++  }
++  return { email, password: body.password };
++}
++
++module.exports = {
++  PUBLIC_ROLES,
++  ALL_ROLES,
++  requireNonEmptyString,
++  validateEmail,
++  validatePassword,
++  validatePositiveNumber,
++  validatePositiveInteger,
++  validateRegisterInput,
++  validateLoginInput,
++};

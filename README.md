@@ -18,6 +18,14 @@ The new source files and tests are in their original project paths. Updates to p
 
 The new Phase 2 and Phase 3 directories are in their original project paths. Updates to shared Phase 1 files are isolated in [shared-files.patch](contributions/manikanta/shared-files.patch), with source commits and integration instructions in [the contribution manifest](contributions/manikanta/README.md).
 
+## Nuthan — Phase 1, Module 2 (Auth & Backend Security)
+
+- User registration and login (`bcryptjs` password hashing, safe user projections)
+- JWT signing and verification utilities
+- Auth input validation, JWT error handling, and startup `JWT_SECRET` enforcement
+
+The exclusive auth files are in their original project paths. Shared/overlapping changes (including `auth.middleware.js`, `validation.util.js`, `app.js`, `server.js`, `error.middleware.js`, and `package.json`) are recorded in [shared-files.patch](contributions/nuthan/shared-files.patch), auth test cases in [auth-tests.patch](contributions/nuthan/auth-tests.patch), and integration instructions in [the contribution manifest](contributions/nuthan/README.md).
+
 ## Team collaboration
 
 Each member should push only their documented work using their own verified GitHub identity, preserve source attribution, and coordinate on shared files. Do not overwrite another member's work or rewrite history. Do not commit credentials, databases, dependencies or generated output.
